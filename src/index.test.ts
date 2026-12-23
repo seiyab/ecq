@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, expectTypeOf } from "vitest";
 import { dehydrate, hydrate, QueryClient } from "@tanstack/query-core";
 import { ecq } from ".";
 
@@ -36,6 +36,33 @@ describe("query()", () => {
 });
 
 describe("client()", () => {
+	test("preserves nested method types, receiver and key prefixes", async () => {
+		const user = {
+			base: "/users",
+			async $id(id: number) {
+				return this.base + "/" + id;
+			},
+		};
+		const api = client({ user, admin: { user } }, { key: "api" });
+		expectTypeOf(api.user.$id).parameters.toEqualTypeOf<[number]>();
+		expectTypeOf(api.user.$id(42).queryFn).returns.toEqualTypeOf<Promise<string>>();
+		expect(await api.user.$id(42).queryFn()).toBe("/users/42");
+		expect(api.user).toBe(api.user);
+		expect(keyOf(api.user)).toEqual([...keyOf(api), "user"]);
+		expect(keyOf(api.user.$id)).toEqual([...keyOf(api.user), "$id"]);
+		expect(api.user.$id(42).queryKey).toEqual([...keyOf(api.user.$id), [42]]);
+		expect(api.admin.user.$id(42).queryKey).toEqual([...keyOf(api), "admin", "user", "$id", [42]]);
+	});
+
+	test("wraps cyclic clients lazily", async () => {
+		class Api {
+			self = this;
+			add = add;
+		}
+		const api = client(new Api());
+		expect(await api.self.add(1, 2).queryFn()).toBe(3);
+	});
+
 	test("wraps object functions as queries", async () => {
 		const api = client({
 			add,

@@ -26,32 +26,48 @@ function query<Func extends (...args: never[]) => unknown>(
 	return createQuery;
 }
 
-type ClientQueryFactories<ClientObject extends object> = {
-	[K in keyof ClientObject as ClientObject[K] extends (...args: never[]) => unknown
-		? K
-		: never]: ClientObject[K] extends (...args: infer P) => infer O
-		? (...args: P) => Query<Awaited<O>>
-		: never;
+type ClientQueryFactories<T extends object> = {
+	[K in keyof T as T[K] extends object ? K : never]: T[K] extends (...args: never[]) => unknown
+		? FunctionQueryFactory<T[K]>
+		: T[K] extends object
+			? ClientQueryFactories<T[K]>
+			: never;
 };
 function client<ClientObject extends object>(
 	clientObject: ClientObject,
 	options?: KeyOptions,
 ): ClientQueryFactories<ClientObject> {
 	const queryKeyPrefix = options ? `ecq.key.obj.${options.key}` : getClientKeyPrefix(clientObject);
-	const queryFactories = Object.fromEntries(
-		getProperties(clientObject).flatMap(([methodName, value]) => {
-			if (typeof value !== "function") return [];
-			const createQuery = (...args: unknown[]): Query<unknown> => ({
-				queryKey: [queryKeyPrefix, methodName, args],
-				queryFn: async () => value.apply(clientObject, args),
-			});
-			queryKeyPrefixes.set(createQuery, [queryKeyPrefix, methodName]);
-			return [[methodName, createQuery]];
-		}),
-	) as ClientQueryFactories<ClientObject>;
+	return wrapClient(clientObject, [queryKeyPrefix]) as ClientQueryFactories<ClientObject>;
+}
 
-	queryKeyPrefixes.set(queryFactories, [queryKeyPrefix]);
-	return queryFactories;
+function wrapClient(source: object, prefix: unknown[]): object {
+	const factories = {};
+	queryKeyPrefixes.set(factories, prefix);
+	for (const [name, value] of getProperties(source)) {
+		const path = [...prefix, name];
+		if (typeof value === "function") {
+			const createQuery = (...args: unknown[]): Query<unknown> => ({
+				queryKey: [...path, args],
+				queryFn: async () => value.apply(source, args),
+			});
+			queryKeyPrefixes.set(createQuery, path);
+			Object.defineProperty(factories, name, {
+				value: createQuery,
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			});
+		} else if (value !== null && typeof value === "object") {
+			// Wrap only accessed paths so cyclic clients need no eager traversal.
+			let nested: object | undefined;
+			Object.defineProperty(factories, name, {
+				enumerable: true,
+				get: () => (nested ??= wrapClient(value, path)),
+			});
+		}
+	}
+	return factories;
 }
 
 function getClientKeyPrefix(clientObject: object): string {
