@@ -153,7 +153,15 @@ Creates a query factory with the same parameters as `fn`. Calling it returns a `
 
 ### `ecq.client(object, { key }?)`
 
-Creates an object containing a query factory for each function property or method in `object`. Each factory preserves the source method's parameter and return types and calls the method with its original client as `this`.
+Wraps methods on the client and nested objects. Each factory preserves the method's parameter and return types and calls it with its owning object as `this`. Nested objects are wrapped on first access.
+
+```ts
+const c = ecq.client(api);
+await queryClient.fetchQuery(c.user.$id(42));
+await queryClient.invalidateQueries({ queryKey: ecq.keyOf(c.user) });
+```
+
+The query key includes the full method path, so invalidating `c.user` also covers its nested methods.
 
 ### `ecq.keyOf(queryFactoryOrClient)`
 
